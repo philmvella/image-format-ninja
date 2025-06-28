@@ -4,6 +4,7 @@ import base64
 from PIL import Image, ExifTags
 import zipfile
 import os
+from pillow_heif import register_heif_opener
 
 def remove_metadata(image):
     """Remove metadata from an image by creating a new image without EXIF data"""
@@ -77,6 +78,9 @@ def create_zip_download(files_data, zip_name):
     return href
 
 def main():
+    # Register HEIF opener to enable HEIC file support
+    register_heif_opener()
+    
     st.set_page_config(
         page_title="Image Format Converter & Metadata Remover",
         page_icon="🖼️",
@@ -122,9 +126,9 @@ def main():
         # File upload
         uploaded_files = st.file_uploader(
             "Choose image files",
-            type=['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tiff', 'webp'],
+            type=['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tiff', 'webp', 'heic', 'heif'],
             accept_multiple_files=True,
-            help="Supported formats: PNG, JPG, JPEG, GIF, BMP, TIFF, WebP"
+            help="Supported formats: PNG, JPG, JPEG, GIF, BMP, TIFF, WebP, HEIC, HEIF"
         )
         
         if uploaded_files:
@@ -141,13 +145,13 @@ def main():
                         st.write(f"**File size:** {len(uploaded_file.getvalue())} bytes")
                         
                         # Show EXIF data if present
-                        if hasattr(image, '_getexif') and image._getexif() is not None:
-                            exif_data = image._getexif()
+                        try:
+                            exif_data = image.getexif()
                             if exif_data:
                                 st.write("**Metadata found:** Yes (will be removed if option selected)")
                             else:
                                 st.write("**Metadata found:** No")
-                        else:
+                        except:
                             st.write("**Metadata found:** No")
                             
                     except Exception as e:
@@ -237,7 +241,7 @@ def main():
         **Supported Input Formats:**
         - PNG, JPG, JPEG
         - GIF, BMP, TIFF
-        - WebP
+        - WebP, HEIC, HEIF
         """)
     
     with col2:
