@@ -197,8 +197,24 @@
       .layout { flex-direction: column; }
     }
   </style>
+  <style>
+    .proxy-banner {
+      display: none;
+      background: #ff9800;
+      color: #000;
+      padding: 12px 20px;
+      font-size: 14px;
+      font-weight: 600;
+      text-align: center;
+    }
+    .proxy-banner a { color: #000; text-decoration: underline; }
+  </style>
 </head>
 <body>
+<div id="proxyBanner" class="proxy-banner">
+  ⚠️ File uploads don't work in the Replit preview window. Open the app directly:
+  <a id="deployedLink" href="#" target="_blank">open deployed app</a>
+</div>
 <div class="layout">
 
   <!-- Sidebar -->
@@ -300,6 +316,28 @@
 </div>
 
 <script>
+  // Detect Replit dev proxy (worf.replit.dev / replit.dev preview) — POST is blocked there
+  (function() {
+    const host = location.hostname;
+    if (host.includes('.replit.dev') || host.includes('worf.replit.dev')) {
+      const banner = document.getElementById('proxyBanner');
+      banner.style.display = 'block';
+      // Build the likely deployed URL from the repl slug embedded in the hostname
+      // e.g. 71a754ea-...-00-1i4jletszek3g.worf.replit.dev → can't reliably derive replit.app URL
+      // so just link to the replit.app domain if we can detect it, otherwise show generic message
+      const link = document.getElementById('deployedLink');
+      // Try to extract slug: hostname pattern like <uuid>-<port>-<slug>.worf.replit.dev
+      const match = host.match(/--(\S+?)\.replit\.dev/);
+      if (match) {
+        link.href = 'https://' + match[1] + '.replit.app';
+        link.textContent = 'https://' + match[1] + '.replit.app';
+      } else {
+        link.href = 'https://replit.com';
+        link.textContent = 'your published app URL';
+      }
+    }
+  })();
+
   let selectedFiles = [];
 
   // Format buttons
