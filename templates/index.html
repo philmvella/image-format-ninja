@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Image Format Converter & Metadata Remover</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0e1117;
+      color: #fafafa;
+      min-height: 100vh;
+    }
+
+    .layout { display: flex; min-height: 100vh; }
+
+    /* Sidebar */
+    .sidebar {
+      width: 240px;
+      flex-shrink: 0;
+      background: #161b22;
+      padding: 24px 16px;
+      border-right: 1px solid #30363d;
+    }
+    .sidebar h2 { font-size: 14px; font-weight: 700; color: #aaa; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 20px; }
+
+    .field { margin-bottom: 20px; }
+    .field label { display: block; font-size: 13px; color: #ccc; margin-bottom: 6px; }
+
+    .checkbox-label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: #ccc; }
+    .checkbox-label input { width: 16px; height: 16px; accent-color: #f63366; cursor: pointer; }
+
+    .format-group { display: flex; flex-direction: column; gap: 6px; }
+    .format-btn {
+      padding: 6px 10px;
+      border: 1px solid #444;
+      border-radius: 4px;
+      background: transparent;
+      color: #ccc;
+      cursor: pointer;
+      font-size: 13px;
+      text-align: left;
+      transition: all .15s;
+    }
+    .format-btn.selected { background: #f63366; border-color: #f63366; color: #fff; font-weight: 600; }
+
+    .slider-wrapper { display: flex; align-items: center; gap: 8px; }
+    input[type=range] { flex: 1; accent-color: #f63366; }
+    .slider-val { font-size: 13px; color: #f63366; font-weight: 700; width: 28px; text-align: right; }
+
+    /* Main */
+    .main { flex: 1; padding: 32px; overflow-y: auto; }
+
+    h1 { font-size: 26px; font-weight: 800; margin-bottom: 6px; }
+    .subtitle { color: #888; font-size: 14px; margin-bottom: 32px; }
+
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+
+    .section-title { font-size: 18px; font-weight: 700; margin-bottom: 16px; }
+
+    /* Drop zone */
+    .drop-zone {
+      border: 2px dashed #444;
+      border-radius: 8px;
+      padding: 32px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color .2s, background .2s;
+      background: rgba(255,255,255,.02);
+      position: relative;
+    }
+    .drop-zone.dragover { border-color: #f63366; background: rgba(246,51,102,.07); }
+    .drop-zone input { display: none; }
+    .drop-icon { font-size: 32px; margin-bottom: 10px; }
+    .drop-text { font-size: 14px; color: #ccc; }
+    .drop-hint { font-size: 12px; color: #666; margin-top: 6px; }
+    .browse-btn {
+      display: inline-block;
+      margin-top: 14px;
+      padding: 8px 20px;
+      background: transparent;
+      border: 1px solid #555;
+      border-radius: 6px;
+      color: #ccc;
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color .15s, color .15s;
+    }
+    .browse-btn:hover { border-color: #f63366; color: #f63366; }
+
+    .file-list { margin-top: 12px; }
+    .file-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 10px;
+      background: rgba(255,255,255,.04);
+      border-radius: 6px;
+      margin-top: 6px;
+      font-size: 13px;
+    }
+    .file-item .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .file-item .fsize { color: #777; font-size: 11px; white-space: nowrap; }
+
+    /* Process button */
+    .process-btn {
+      margin-top: 20px;
+      width: 100%;
+      padding: 12px;
+      background: #f63366;
+      border: none;
+      border-radius: 6px;
+      color: #fff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    .process-btn:hover { opacity: .88; }
+    .process-btn:disabled { opacity: .45; cursor: not-allowed; }
+
+    /* Results */
+    .results-placeholder {
+      background: rgba(255,255,255,.04);
+      border-radius: 8px;
+      padding: 20px;
+      color: #888;
+      font-size: 14px;
+    }
+
+    .progress-wrap { margin-top: 12px; }
+    .progress-bar-outer { width: 100%; height: 6px; background: #333; border-radius: 3px; margin: 8px 0; }
+    .progress-bar-inner { height: 6px; background: #f63366; border-radius: 3px; transition: width .2s; }
+    .progress-status { font-size: 12px; color: #aaa; }
+
+    .download-list { margin-top: 16px; }
+    .download-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      background: rgba(255,255,255,.04);
+      border-radius: 6px;
+      margin-bottom: 8px;
+      font-size: 13px;
+    }
+    .download-item .dname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 10px; }
+    .download-item .dsize { color: #666; font-size: 11px; margin-right: 12px; white-space: nowrap; }
+    .dl-btn {
+      padding: 5px 14px;
+      background: #f63366;
+      border: none;
+      border-radius: 4px;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+    }
+    .dl-btn:hover { opacity: .85; }
+    .zip-btn {
+      display: block;
+      width: 100%;
+      padding: 10px;
+      margin-top: 12px;
+      background: transparent;
+      border: 1px solid #f63366;
+      border-radius: 6px;
+      color: #f63366;
+      font-size: 14px;
+      font-weight: 600;
+      text-align: center;
+      cursor: pointer;
+      text-decoration: none;
+      transition: background .15s;
+    }
+    .zip-btn:hover { background: rgba(246,51,102,.1); }
+
+    .success-msg { color: #4caf50; font-size: 13px; margin-bottom: 12px; }
+    .error-msg { color: #f44336; font-size: 13px; }
+
+    /* Info section */
+    .info-section { margin-top: 40px; border-top: 1px solid #222; padding-top: 24px; }
+    .info-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; margin-top: 16px; }
+    .info-card { background: rgba(255,255,255,.03); border-radius: 8px; padding: 16px; }
+    .info-card h4 { font-size: 13px; font-weight: 700; margin-bottom: 10px; color: #ddd; }
+    .info-card ul { list-style: none; font-size: 12px; color: #888; line-height: 1.8; }
+    .info-card ul li::before { content: "• "; color: #f63366; }
+
+    @media (max-width: 700px) {
+      .columns { grid-template-columns: 1fr; }
+      .info-grid { grid-template-columns: 1fr; }
+      .sidebar { width: 100%; border-right: none; border-bottom: 1px solid #30363d; }
+      .layout { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+
+  <!-- Sidebar -->
+  <aside class="sidebar">
+    <h2>Conversion Options</h2>
+
+    <div class="field">
+      <label>Output formats</label>
+      <div class="format-group">
+        <button class="format-btn selected" data-fmt="JPG">JPG</button>
+        <button class="format-btn" data-fmt="PNG">PNG</button>
+        <button class="format-btn" data-fmt="WebP">WebP</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="checkbox-label">
+        <input type="checkbox" id="removeMeta" checked>
+        Remove metadata (EXIF data)
+      </label>
+    </div>
+
+    <div class="field">
+      <label>Quality (JPG / WebP)</label>
+      <div class="slider-wrapper">
+        <input type="range" id="quality" min="1" max="100" value="95">
+        <span class="slider-val" id="qualityVal">95</span>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main -->
+  <main class="main">
+    <h1>🖼️ Image Format Converter &amp; Metadata Remover</h1>
+    <p class="subtitle">Upload images and convert them to different formats while optionally removing metadata.</p>
+
+    <div class="columns">
+
+      <!-- Upload -->
+      <div>
+        <div class="section-title">Upload Images</div>
+        <div class="drop-zone" id="dropZone">
+          <input type="file" id="fileInput" multiple
+            accept=".png,.jpg,.jpeg,.gif,.bmp,.tiff,.tif,.webp,.heic,.heif">
+          <div class="drop-icon">☁️</div>
+          <div class="drop-text">Drag and drop files here</div>
+          <div class="drop-hint">PNG, JPG, JPEG, GIF, BMP, TIFF, WebP, HEIC, HEIF — up to 200MB each</div>
+          <button class="browse-btn" onclick="document.getElementById('fileInput').click()">Browse files</button>
+        </div>
+
+        <div class="file-list" id="fileList"></div>
+
+        <button class="process-btn" id="processBtn" disabled onclick="processImages()">
+          🔄 Process Images
+        </button>
+      </div>
+
+      <!-- Results -->
+      <div>
+        <div class="section-title">Processing Results</div>
+        <div id="resultsArea">
+          <div class="results-placeholder">Upload image files to begin processing.</div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Info -->
+    <div class="info-section">
+      <div class="section-title" style="font-size:16px;">ℹ️ Information</div>
+      <div class="info-grid">
+        <div class="info-card">
+          <h4>Supported Input Formats</h4>
+          <ul>
+            <li>PNG, JPG, JPEG</li>
+            <li>GIF, BMP, TIFF</li>
+            <li>WebP, HEIC, HEIF</li>
+          </ul>
+        </div>
+        <div class="info-card">
+          <h4>Output Formats</h4>
+          <ul>
+            <li><strong>JPG:</strong> Lossy, no transparency</li>
+            <li><strong>PNG:</strong> Lossless, supports transparency</li>
+            <li><strong>WebP:</strong> Modern, smaller file sizes</li>
+          </ul>
+        </div>
+        <div class="info-card">
+          <h4>Metadata Removal</h4>
+          <ul>
+            <li>Removes EXIF data (camera, GPS)</li>
+            <li>Removes color profiles</li>
+            <li>Creates clean images for privacy</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+  let selectedFiles = [];
+
+  // Format buttons
+  document.querySelectorAll('.format-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      btn.classList.toggle('selected');
+    });
+  });
+
+  // Quality slider
+  const qualitySlider = document.getElementById('quality');
+  qualitySlider.addEventListener('input', () => {
+    document.getElementById('qualityVal').textContent = qualitySlider.value;
+  });
+
+  // File input
+  document.getElementById('fileInput').addEventListener('change', e => {
+    handleFiles(Array.from(e.target.files));
+  });
+
+  // Drag and drop
+  const dropZone = document.getElementById('dropZone');
+  dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+  dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('dragover');
+    handleFiles(Array.from(e.dataTransfer.files));
+  });
+
+  function handleFiles(files) {
+    selectedFiles = files;
+    const list = document.getElementById('fileList');
+    list.innerHTML = '';
+    files.forEach(f => {
+      const div = document.createElement('div');
+      div.className = 'file-item';
+      div.innerHTML = `<span>📄</span><span class="fname">${f.name}</span><span class="fsize">${formatSize(f.size)}</span>`;
+      list.appendChild(div);
+    });
+    document.getElementById('processBtn').disabled = files.length === 0;
+    document.getElementById('resultsArea').innerHTML = '<div class="results-placeholder">Click "Process Images" to convert your files.</div>';
+  }
+
+  function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  async function processImages() {
+    const formats = Array.from(document.querySelectorAll('.format-btn.selected')).map(b => b.dataset.fmt);
+    if (formats.length === 0) {
+      alert('Please select at least one output format.');
+      return;
+    }
+    if (selectedFiles.length === 0) return;
+
+    const btn = document.getElementById('processBtn');
+    btn.disabled = true;
+    btn.textContent = 'Processing…';
+
+    const resultsArea = document.getElementById('resultsArea');
+    resultsArea.innerHTML = `
+      <div class="progress-wrap">
+        <div class="progress-status" id="statusText">Uploading files…</div>
+        <div class="progress-bar-outer"><div class="progress-bar-inner" id="progressBar" style="width:0%"></div></div>
+      </div>`;
+
+    try {
+      const formData = new FormData();
+      selectedFiles.forEach(f => formData.append('images', f));
+      formats.forEach(fmt => formData.append('formats', fmt));
+      formData.append('remove_meta', document.getElementById('removeMeta').checked ? 'true' : 'false');
+      formData.append('quality', qualitySlider.value);
+
+      document.getElementById('progressBar').style.width = '30%';
+      document.getElementById('statusText').textContent = 'Processing images…';
+
+      const resp = await fetch('/process', { method: 'POST', body: formData });
+      document.getElementById('progressBar').style.width = '90%';
+
+      if (!resp.ok) {
+        const err = await resp.text();
+        throw new Error(err);
+      }
+
+      const data = await resp.json();
+      document.getElementById('progressBar').style.width = '100%';
+      document.getElementById('statusText').textContent = '✅ Done!';
+
+      renderResults(data);
+    } catch (e) {
+      resultsArea.innerHTML = `<div class="error-msg">❌ Error: ${e.message}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '🔄 Process Images';
+    }
+  }
+
+  function renderResults(data) {
+    const token = data.token;
+    const results = data.results || [];
+    const successes = results.filter(r => !r.error);
+    const errors = results.filter(r => r.error);
+
+    let html = '';
+    if (successes.length > 0) {
+      html += `<div class="success-msg">✅ Successfully processed ${successes.length} file(s)</div>`;
+      html += '<div class="download-list">';
+      successes.forEach(r => {
+        html += `
+          <div class="download-item">
+            <span class="dname">${r.filename}</span>
+            <span class="dsize">${formatSize(r.size)}</span>
+            <a class="dl-btn" href="/download/${token}/${encodeURIComponent(r.filename)}" download="${r.filename}">⬇ Download</a>
+          </div>`;
+      });
+      html += '</div>';
+      if (successes.length > 1) {
+        html += `<a class="zip-btn" href="/download-zip/${token}">⬇ Download All as ZIP</a>`;
+      }
+    }
+    errors.forEach(r => {
+      html += `<div class="error-msg">❌ ${r.filename}: ${r.error}</div>`;
+    });
+
+    document.getElementById('resultsArea').innerHTML = html;
+  }
+</script>
+</body>
+</html>

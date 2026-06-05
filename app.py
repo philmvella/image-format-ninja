@@ -1,10 +1,11 @@
-import streamlit as st
-import streamlit.components.v1 as components
 import io
-import base64
-from PIL import Image
-import zipfile
 import os
+import base64
+import zipfile
+import uuid
+from flask import Flask, render_template, request, send_file, jsonify, session
+
+from PIL import Image
 
 try:
     from pillow_heif import register_heif_opener
@@ -12,243 +13,126 @@ try:
 except Exception:
     pass
 
+app = Flask(__name__)
+app.secret_key = os.urandom(24)
+app.config['MAX_CONTENT_LENGTH'] = 200 * 1024 * 1024  # 200MB
+
+# In-memory store for processed files keyed by session token
+_file_store = {}
+
 
 def remove_metadata(image):
     data = list(image.getdata())
-    image_without_exif = Image.new(image.mode, image.size)
-    image_without_exif.putdata(data)
-    return image_without_exif
+    clean = Image.new(image.mode, image.size)
+    clean.putdata(data)
+    return clean
 
 
-def convert_image(image, output_format, quality, remove_meta=False):
-    try:
-        if remove_meta:
-            image = remove_metadata(image)
+def convert_image(image, output_format, quality, remove_meta):
+    if remove_meta:
+        image = remove_metadata(image)
 
-        if output_format.upper() in ['JPG', 'JPEG']:
-            if image.mode in ('RGBA', 'LA', 'P'):
-                background = Image.new('RGB', image.size, (255, 255, 255))
-                if image.mode == 'P':
-                    image = image.convert('RGBA')
-                background.paste(image, mask=image.split()[-1] if image.mode == 'RGBA' else None)
-                image = background
-            elif image.mode != 'RGB':
-                image = image.convert('RGB')
-            img_buffer = io.BytesIO()
-            image.save(img_buffer, format='JPEG', quality=quality)
-            return img_buffer.getvalue(), 'jpeg'
+    fmt = output_format.upper()
 
-        elif output_format.upper() == 'PNG':
-            if image.mode not in ('RGB', 'RGBA', 'L', 'LA'):
+    if fmt in ('JPG', 'JPEG'):
+        if image.mode in ('RGBA', 'LA', 'P'):
+            bg = Image.new('RGB', image.size, (255, 255, 255))
+            if image.mode == 'P':
                 image = image.convert('RGBA')
-            img_buffer = io.BytesIO()
-            image.save(img_buffer, format='PNG')
-            return img_buffer.getvalue(), 'png'
+            bg.paste(image, mask=image.split()[-1] if image.mode == 'RGBA' else None)
+            image = bg
+        elif image.mode != 'RGB':
+            image = image.convert('RGB')
+        buf = io.BytesIO()
+        image.save(buf, format='JPEG', quality=quality)
+        return buf.getvalue(), 'jpeg', 'image/jpeg'
 
-        elif output_format.upper() == 'WEBP':
-            img_buffer = io.BytesIO()
-            image.save(img_buffer, format='WEBP', quality=quality)
-            return img_buffer.getvalue(), 'webp'
+    elif fmt == 'PNG':
+        if image.mode not in ('RGB', 'RGBA', 'L', 'LA'):
+            image = image.convert('RGBA')
+        buf = io.BytesIO()
+        image.save(buf, format='PNG')
+        return buf.getvalue(), 'png', 'image/png'
 
-        else:
-            raise ValueError(f"Unsupported output format: {output_format}")
+    elif fmt == 'WEBP':
+        buf = io.BytesIO()
+        image.save(buf, format='WEBP', quality=quality)
+        return buf.getvalue(), 'webp', 'image/webp'
 
-    except Exception as e:
-        st.error(f"Error converting image: {str(e)}")
-        return None, None
-
-
-def get_download_link(file_data, filename, file_format):
-    b64 = base64.b64encode(file_data).decode()
-    href = f'<a href="data:image/{file_format};base64,{b64}" download="{filename}">⬇️ Download {filename}</a>'
-    return href
-
-
-def create_zip_download(files_data, zip_name):
-    zip_buffer = io.BytesIO()
-    with zipfile.ZipFile(zip_buffer, 'w', zipfile.ZIP_DEFLATED) as zip_file:
-        for filename, file_data in files_data.items():
-            zip_file.writestr(filename, file_data)
-    zip_buffer.seek(0)
-    b64 = base64.b64encode(zip_buffer.getvalue()).decode()
-    href = f'<a href="data:application/zip;base64,{b64}" download="{zip_name}">⬇️ Download All Images (ZIP)</a>'
-    return href
+    raise ValueError(f"Unsupported format: {output_format}")
 
 
-def keepalive():
-    """Inject a JS keepalive that pings the server every 20s to prevent proxy timeouts."""
-    components.html(
-        """
-        <script>
-        (function() {
-            function ping() {
-                fetch('/_stcore/health').catch(function(){});
-            }
-            setInterval(ping, 20000);
-        })();
-        </script>
-        """,
-        height=0,
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+
+@app.route('/process', methods=['POST'])
+def process():
+    files = request.files.getlist('images')
+    output_formats = request.form.getlist('formats')
+    remove_meta = request.form.get('remove_meta') == 'true'
+    quality = int(request.form.get('quality', 95))
+
+    if not files or not output_formats:
+        return jsonify({'error': 'No files or formats provided'}), 400
+
+    token = str(uuid.uuid4())
+    results = []
+    processed = {}
+
+    for f in files:
+        if not f.filename:
+            continue
+        try:
+            raw = f.read()
+            image = Image.open(io.BytesIO(raw))
+            image.load()
+            base_name = os.path.splitext(f.filename)[0]
+
+            for fmt in output_formats:
+                data, ext, mime = convert_image(image.copy(), fmt, quality, remove_meta)
+                fname = f"{base_name}.{ext}"
+                processed[fname] = (data, mime)
+                results.append({
+                    'filename': fname,
+                    'size': len(data),
+                    'token': token,
+                    'key': fname,
+                })
+        except Exception as e:
+            results.append({'filename': f.filename, 'error': str(e)})
+
+    _file_store[token] = processed
+    return jsonify({'results': results, 'token': token})
+
+
+@app.route('/download/<token>/<path:filename>')
+def download_file(token, filename):
+    store = _file_store.get(token, {})
+    if filename not in store:
+        return 'File not found', 404
+    data, mime = store[filename]
+    return send_file(
+        io.BytesIO(data),
+        mimetype=mime,
+        as_attachment=True,
+        download_name=filename,
     )
 
 
-def main():
-    st.set_page_config(
-        page_title="Image Format Converter & Metadata Remover",
-        page_icon="🖼️",
-        layout="wide"
-    )
-
-    keepalive()
-
-    st.title("🖼️ Image Format Converter & Metadata Remover")
-    st.markdown("Upload images and convert them to different formats while optionally removing metadata.")
-
-    st.sidebar.header("Conversion Options")
-
-    output_formats = st.sidebar.multiselect(
-        "Select output formats:",
-        ["JPG", "PNG", "WebP"],
-        default=["JPG"],
-        help="Choose one or more formats to convert your images to"
-    )
-
-    remove_metadata_option = st.sidebar.checkbox(
-        "Remove metadata (EXIF data)",
-        value=True,
-        help="Remove all metadata including EXIF data from images"
-    )
-
-    quality = st.sidebar.slider(
-        "Quality (for JPG/WebP)",
-        min_value=1,
-        max_value=100,
-        value=95,
-        help="Image quality for JPG and WebP formats (higher = better quality, larger file)"
-    )
-
-    col1, col2 = st.columns([1, 1])
-
-    with col1:
-        st.header("Upload Images")
-
-        uploaded_files = st.file_uploader(
-            "Choose image files",
-            type=['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tiff', 'webp', 'heic', 'heif'],
-            accept_multiple_files=True,
-            help="Supported formats: PNG, JPG, JPEG, GIF, BMP, TIFF, WebP, HEIC, HEIF"
-        )
-
-        if uploaded_files:
-            st.success(f"{len(uploaded_files)} file(s) ready")
-            for f in uploaded_files:
-                size_kb = round(len(f.getvalue()) / 1024, 1)
-                st.write(f"📄 **{f.name}** — {size_kb} KB")
-
-    with col2:
-        st.header("Processing Results")
-
-        if uploaded_files and output_formats:
-            if st.button("🔄 Process Images", type="primary"):
-                progress_bar = st.progress(0)
-                status_text = st.empty()
-
-                processed_files = {}
-                total_operations = len(uploaded_files) * len(output_formats)
-                current_operation = 0
-
-                for uploaded_file in uploaded_files:
-                    try:
-                        uploaded_file.seek(0)
-                        image = Image.open(uploaded_file)
-                        image.load()
-                        base_filename = os.path.splitext(uploaded_file.name)[0]
-
-                        for output_format in output_formats:
-                            current_operation += 1
-                            status_text.text(f"Processing {uploaded_file.name} → {output_format}...")
-                            progress_bar.progress(current_operation / total_operations)
-
-                            converted_data, file_ext = convert_image(
-                                image.copy(),
-                                output_format,
-                                quality,
-                                remove_metadata_option
-                            )
-
-                            if converted_data:
-                                filename = f"{base_filename}.{file_ext}"
-                                processed_files[filename] = converted_data
-
-                    except Exception as e:
-                        st.error(f"Error processing {uploaded_file.name}: {str(e)}")
-
-                progress_bar.progress(1.0)
-                status_text.text("✅ Processing complete!")
-
-                if processed_files:
-                    st.success(f"Successfully processed {len(processed_files)} image(s)")
-
-                    st.subheader("Download Individual Files")
-                    download_cols = st.columns(3)
-
-                    for i, (filename, file_data) in enumerate(processed_files.items()):
-                        col_idx = i % 3
-                        with download_cols[col_idx]:
-                            file_format = filename.split('.')[-1]
-                            st.markdown(
-                                get_download_link(file_data, filename, file_format),
-                                unsafe_allow_html=True
-                            )
-                            st.write(f"Size: {round(len(file_data)/1024, 1)} KB")
-
-                    if len(processed_files) > 1:
-                        st.subheader("Download All Files")
-                        st.markdown(
-                            create_zip_download(processed_files, "converted_images.zip"),
-                            unsafe_allow_html=True
-                        )
-
-        elif uploaded_files and not output_formats:
-            st.warning("Please select at least one output format in the sidebar.")
-        else:
-            st.info("Upload image files to begin processing.")
-
-    st.markdown("---")
-    st.subheader("ℹ️ Information")
-
-    c1, c2, c3 = st.columns(3)
-    with c1:
-        st.markdown("""
-        **Supported Input Formats:**
-        - PNG, JPG, JPEG
-        - GIF, BMP, TIFF
-        - WebP, HEIC, HEIF
-        """)
-    with c2:
-        st.markdown("""
-        **Output Formats:**
-        - **JPG/JPEG:** Lossy compression, no transparency
-        - **PNG:** Lossless compression, supports transparency
-        - **WebP:** Modern format, smaller file sizes
-        """)
-    with c3:
-        st.markdown("""
-        **Metadata Removal:**
-        - Removes EXIF data (camera info, GPS, etc.)
-        - Removes color profiles
-        - Creates clean images for privacy
-        """)
-
-    with st.expander("💡 Usage Tips"):
-        st.markdown("""
-        - **File Size:** Larger images may take longer to process
-        - **Quality:** Higher quality settings result in larger file sizes
-        - **Transparency:** PNG and WebP preserve transparency, JPG does not
-        - **Metadata:** Consider removing metadata for privacy when sharing images
-        - **Batch Processing:** Upload multiple files for efficient batch conversion
-        """)
+@app.route('/download-zip/<token>')
+def download_zip(token):
+    store = _file_store.get(token, {})
+    if not store:
+        return 'No files found', 404
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for fname, (data, _) in store.items():
+            zf.writestr(fname, data)
+    buf.seek(0)
+    return send_file(buf, mimetype='application/zip', as_attachment=True, download_name='converted_images.zip')
 
 
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    app.run(host='0.0.0.0', port=5000, debug=False)
