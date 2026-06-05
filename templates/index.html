@@ -350,6 +350,20 @@
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
+  function escapeHtml(str) {
+    const d = document.createElement('div');
+    d.appendChild(document.createTextNode(str));
+    return d.innerHTML;
+  }
+
+  function showError(resultsArea, msg) {
+    const div = document.createElement('div');
+    div.className = 'error-msg';
+    div.textContent = '❌ ' + msg;
+    resultsArea.innerHTML = '';
+    resultsArea.appendChild(div);
+  }
+
   async function processImages() {
     const formats = Array.from(document.querySelectorAll('.format-btn.selected')).map(b => b.dataset.fmt);
     if (formats.length === 0) {
@@ -369,6 +383,9 @@
         <div class="progress-bar-outer"><div class="progress-bar-inner" id="progressBar" style="width:0%"></div></div>
       </div>`;
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 120000);
+
     try {
       const formData = new FormData();
       selectedFiles.forEach(f => formData.append('images', f));
@@ -379,32 +396,60 @@
       document.getElementById('progressBar').style.width = '30%';
       document.getElementById('statusText').textContent = 'Processing images…';
 
-      const resp = await fetch('/process', { method: 'POST', body: formData });
+      let resp;
+      try {
+        resp = await fetch('/process', { method: 'POST', body: formData, signal: controller.signal });
+      } catch (fetchErr) {
+        const msg = fetchErr.name === 'AbortError'
+          ? 'Request timed out after 2 minutes. Try a smaller image.'
+          : 'Could not reach the server. Please check your connection and try again.';
+        showError(resultsArea, msg);
+        return;
+      }
+
       document.getElementById('progressBar').style.width = '90%';
 
       if (!resp.ok) {
-        const err = await resp.text();
-        throw new Error(err);
+        let errText = `Server returned ${resp.status}`;
+        try {
+          const body = await resp.json();
+          errText = body.error || errText;
+        } catch (_) {
+          try { errText = (await resp.text()).slice(0, 200).trim() || errText; } catch (_2) {}
+        }
+        showError(resultsArea, errText);
+        return;
       }
 
-      const data = await resp.json();
+      let data;
+      try {
+        data = await resp.json();
+      } catch (_) {
+        showError(resultsArea, 'Unexpected response from server. Please try again.');
+        return;
+      }
+
       document.getElementById('progressBar').style.width = '100%';
       document.getElementById('statusText').textContent = '✅ Done!';
 
-      renderResults(data);
-    } catch (e) {
-      resultsArea.innerHTML = `<div class="error-msg">❌ Error: ${e.message}</div>`;
+      renderResults(resultsArea, data);
     } finally {
+      clearTimeout(timeoutId);
       btn.disabled = false;
       btn.textContent = '🔄 Process Images';
     }
   }
 
-  function renderResults(data) {
+  function renderResults(resultsArea, data) {
     const token = data.token;
     const results = data.results || [];
     const successes = results.filter(r => !r.error);
     const errors = results.filter(r => r.error);
+
+    if (successes.length === 0 && errors.length === 0) {
+      showError(resultsArea, 'No images were processed. Make sure your files are valid images.');
+      return;
+    }
 
     let html = '';
     if (successes.length > 0) {
@@ -413,21 +458,21 @@
       successes.forEach(r => {
         html += `
           <div class="download-item">
-            <span class="dname">${r.filename}</span>
+            <span class="dname">${escapeHtml(r.filename)}</span>
             <span class="dsize">${formatSize(r.size)}</span>
-            <a class="dl-btn" href="/download/${token}/${encodeURIComponent(r.filename)}" download="${r.filename}">⬇ Download</a>
+            <a class="dl-btn" href="/download/${encodeURIComponent(token)}/${encodeURIComponent(r.filename)}" download="${escapeHtml(r.filename)}">⬇ Download</a>
           </div>`;
       });
       html += '</div>';
       if (successes.length > 1) {
-        html += `<a class="zip-btn" href="/download-zip/${token}">⬇ Download All as ZIP</a>`;
+        html += `<a class="zip-btn" href="/download-zip/${encodeURIComponent(token)}">⬇ Download All as ZIP</a>`;
       }
     }
     errors.forEach(r => {
-      html += `<div class="error-msg">❌ ${r.filename}: ${r.error}</div>`;
+      html += `<div class="error-msg">❌ ${escapeHtml(r.filename)}: ${escapeHtml(r.error)}</div>`;
     });
 
-    document.getElementById('resultsArea').innerHTML = html;
+    resultsArea.innerHTML = html;
   }
 </script>
 </body>
