@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import io
 import base64
 from PIL import Image
@@ -74,12 +75,31 @@ def create_zip_download(files_data, zip_name):
     return href
 
 
+def keepalive():
+    """Inject a JS keepalive that pings the server every 20s to prevent proxy timeouts."""
+    components.html(
+        """
+        <script>
+        (function() {
+            function ping() {
+                fetch('/_stcore/health').catch(function(){});
+            }
+            setInterval(ping, 20000);
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
 def main():
     st.set_page_config(
         page_title="Image Format Converter & Metadata Remover",
         page_icon="🖼️",
         layout="wide"
     )
+
+    keepalive()
 
     st.title("🖼️ Image Format Converter & Metadata Remover")
     st.markdown("Upload images and convert them to different formats while optionally removing metadata.")
@@ -121,9 +141,9 @@ def main():
 
         if uploaded_files:
             st.success(f"{len(uploaded_files)} file(s) ready")
-            for uploaded_file in uploaded_files:
-                size_kb = round(len(uploaded_file.getvalue()) / 1024, 1)
-                st.write(f"📄 **{uploaded_file.name}** — {size_kb} KB")
+            for f in uploaded_files:
+                size_kb = round(len(f.getvalue()) / 1024, 1)
+                st.write(f"📄 **{f.name}** — {size_kb} KB")
 
     with col2:
         st.header("Processing Results")
@@ -197,25 +217,22 @@ def main():
     st.markdown("---")
     st.subheader("ℹ️ Information")
 
-    col1, col2, col3 = st.columns(3)
-
-    with col1:
+    c1, c2, c3 = st.columns(3)
+    with c1:
         st.markdown("""
         **Supported Input Formats:**
         - PNG, JPG, JPEG
         - GIF, BMP, TIFF
         - WebP, HEIC, HEIF
         """)
-
-    with col2:
+    with c2:
         st.markdown("""
         **Output Formats:**
         - **JPG/JPEG:** Lossy compression, no transparency
         - **PNG:** Lossless compression, supports transparency
         - **WebP:** Modern format, smaller file sizes
         """)
-
-    with col3:
+    with c3:
         st.markdown("""
         **Metadata Removal:**
         - Removes EXIF data (camera info, GPS, etc.)
