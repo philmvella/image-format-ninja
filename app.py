@@ -1,9 +1,8 @@
 import io
 import os
-import base64
 import zipfile
 import uuid
-from flask import Flask, render_template, request, send_file, jsonify, session
+from flask import Flask, render_template, request, send_file, jsonify
 
 from PIL import Image
 
@@ -21,18 +20,15 @@ app.config['MAX_CONTENT_LENGTH'] = 200 * 1024 * 1024  # 200MB
 _file_store = {}
 
 
-def remove_metadata(image):
-    data = list(image.getdata())
-    clean = Image.new(image.mode, image.size)
-    clean.putdata(data)
-    return clean
-
-
 def convert_image(image, output_format, quality, remove_meta):
-    if remove_meta:
-        image = remove_metadata(image)
-
     fmt = output_format.upper()
+
+    # Preserve EXIF only when the user explicitly wants to keep metadata.
+    # Pillow does NOT copy EXIF/metadata on save unless you pass it explicitly,
+    # so omitting it is all that's needed to strip metadata — no slow pixel copy.
+    exif_data = None
+    if not remove_meta:
+        exif_data = image.info.get('exif')
 
     if fmt in ('JPG', 'JPEG'):
         if image.mode in ('RGBA', 'LA', 'P'):
@@ -44,7 +40,10 @@ def convert_image(image, output_format, quality, remove_meta):
         elif image.mode != 'RGB':
             image = image.convert('RGB')
         buf = io.BytesIO()
-        image.save(buf, format='JPEG', quality=quality)
+        save_kw = {'format': 'JPEG', 'quality': quality}
+        if exif_data:
+            save_kw['exif'] = exif_data
+        image.save(buf, **save_kw)
         return buf.getvalue(), 'jpeg', 'image/jpeg'
 
     elif fmt == 'PNG':
@@ -56,7 +55,10 @@ def convert_image(image, output_format, quality, remove_meta):
 
     elif fmt == 'WEBP':
         buf = io.BytesIO()
-        image.save(buf, format='WEBP', quality=quality)
+        save_kw = {'format': 'WEBP', 'quality': quality}
+        if exif_data:
+            save_kw['exif'] = exif_data
+        image.save(buf, **save_kw)
         return buf.getvalue(), 'webp', 'image/webp'
 
     raise ValueError(f"Unsupported format: {output_format}")
@@ -135,4 +137,4 @@ def download_zip(token):
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
