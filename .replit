@@ -6,7 +6,7 @@ packages = ["freetype", "lcms2", "libaom", "libde265", "libheif", "libimagequant
 
 [deployment]
 deploymentTarget = "vm"
-run = ["streamlit", "run", "app.py", "--server.port", "5000", "--server.enableCORS", "false", "--server.enableXsrfProtection", "false"]
+run = ["streamlit", "run", "app.py", "--server.port", "5000", "--server.enableCORS", "false", "--server.enableXsrfProtection", "false", "--server.maxMessageSize", "200"]
 
 [workflows]
 runButton = "Project"
