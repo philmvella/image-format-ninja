@@ -8,5 +8,6 @@ dependencies = [
     "gunicorn>=26.0.0",
     "pillow-heif>=0.22.0",
     "pillow>=11.2.1",
+    "python-dotenv>=1.0",
     "streamlit>=1.46.1",
 ]

@@ -4,7 +4,11 @@ import zipfile
 import uuid
 from flask import Flask, render_template, request, send_file, jsonify
 
+from dotenv import load_dotenv
 from PIL import Image
+
+# Load settings from a local .env file if present (real env vars take precedence).
+load_dotenv()
 
 try:
     from pillow_heif import register_heif_opener
@@ -12,9 +16,14 @@ try:
 except Exception:
     pass
 
+HOST = os.environ.get('HOST', '0.0.0.0')
+PORT = int(os.environ.get('PORT', '5000'))
+MAX_UPLOAD_MB = int(os.environ.get('MAX_UPLOAD_MB', '200'))
+DEBUG = os.environ.get('FLASK_DEBUG', 'false').lower() in ('1', 'true', 'yes')
+
 app = Flask(__name__)
-app.secret_key = os.urandom(24)
-app.config['MAX_CONTENT_LENGTH'] = 200 * 1024 * 1024  # 200MB
+app.secret_key = os.environ.get('SECRET_KEY') or os.urandom(24)
+app.config['MAX_CONTENT_LENGTH'] = MAX_UPLOAD_MB * 1024 * 1024
 
 # In-memory store for processed files keyed by session token
 _file_store = {}
@@ -137,4 +146,4 @@ def download_zip(token):
 
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False, threaded=True)
+    app.run(host=HOST, port=PORT, debug=DEBUG, threaded=True)
